@@ -234,7 +234,7 @@ def llamar_ia(mensaje: MensajeEntrada, session: SessionDep, usuario: UsuarioDep)
         for m in historial
     ]
     inferencia = client.interactions.create(
-        model="gemini-3.1-flash-lite",
+        model="gemini-3.5-flash-lite",
         input=steps,
         system_instruction=(
             "Eres un asistente de chat solo de texto. No tienes herramientas ni puedes generar imagenes "
@@ -352,3 +352,15 @@ def eliminar_conversacion(conversacion_id: int, session: SessionDep, usuario: Us
 
 # SELECT * Mensaje
 # WHERE conversacion_id = X
+
+@app.get("/styles.css", include_in_schema=False)
+def estilos():
+    return FileResponse("styles.css")
+
+@app.get("/script.js", include_in_schema=False)
+def script():
+    return FileResponse("script.js")
+
+@app.get("/", include_in_schema=False)
+def inicio():
+    return FileResponse("index.html")
