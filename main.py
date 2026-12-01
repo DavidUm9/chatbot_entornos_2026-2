@@ -353,14 +353,6 @@ def eliminar_conversacion(conversacion_id: int, session: SessionDep, usuario: Us
 # SELECT * Mensaje
 # WHERE conversacion_id = X
 
-@app.get("/styles.css", include_in_schema=False)
-def estilos():
-    return FileResponse("styles.css")
+from fastapi.staticfiles import StaticFiles
 
-@app.get("/script.js", include_in_schema=False)
-def script():
-    return FileResponse("script.js")
-
-@app.get("/", include_in_schema=False)
-def inicio():
-    return FileResponse("index.html")
+app.mount("/", StaticFiles(directory="static", html=True), name="static")
