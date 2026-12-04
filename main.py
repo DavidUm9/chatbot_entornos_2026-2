@@ -44,22 +44,59 @@ class Conversacion(SQLModel, table=True):
 sqlite_file_name = "chatbot.db"
 sqlite_url = f"sqlite:///{sqlite_file_name}"
 
-connect_args = {"check_same_thread": False}
-engine = create_engine(sqlite_url, connect_args=connect_args)
+
+def _normalizar_url(url: str) -> str:
+    """Adapta URLs de Postgres al driver psycopg usado por SQLAlchemy."""
+    url = url.strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
+def _connect_args(url: str) -> dict:
+    # SQLite comparte la conexion entre hilos; el resto de motores no lo necesita.
+    return {"check_same_thread": False} if url.startswith("sqlite") else {}
+
+
+def _crear_engine(database_url: str | None):
+    """Crea el engine usando DATABASE_URL o SQLite como respaldo."""
+    engine = None
+    if database_url:
+        url = _normalizar_url(database_url)
+        try:
+            engine = create_engine(url, connect_args=_connect_args(url), pool_pre_ping=True)
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return engine, url
+        except Exception as exc:
+            print(f"No se pudo conectar a la base de datos '{url}': {exc}. Usando SQLite.")
+            if engine is not None:
+                engine.dispose()
+
+    engine = create_engine(sqlite_url, connect_args=_connect_args(sqlite_url))
+    return engine, sqlite_url
+
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+engine, database_url_activa = _crear_engine(DATABASE_URL)
+
 
 def create_db_and_tables():
     SQLModel.metadata.create_all(engine)
     # create_all no agrega columnas a tablas existentes: migracion manual
-    with engine.begin() as conn:
-        for tabla in ("conversacion", "mensaje"):
-            cols = [r[1] for r in conn.execute(text(f"PRAGMA table_info({tabla})"))]
-            if "usuario_id" not in cols:
-                conn.execute(text(f"ALTER TABLE {tabla} ADD COLUMN usuario_id INTEGER REFERENCES usuario(id)"))
-        cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mensaje)"))]
-        if "tipo" not in cols:
-            conn.execute(text("ALTER TABLE mensaje ADD COLUMN tipo VARCHAR DEFAULT 'texto' NOT NULL"))
-        if "imagen_path" not in cols:
-            conn.execute(text("ALTER TABLE mensaje ADD COLUMN imagen_path VARCHAR"))
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as conn:
+            for tabla in ("conversacion", "mensaje"):
+                cols = [r[1] for r in conn.execute(text(f"PRAGMA table_info({tabla})"))]
+                if "usuario_id" not in cols:
+                    conn.execute(text(f"ALTER TABLE {tabla} ADD COLUMN usuario_id INTEGER REFERENCES usuario(id)"))
+            cols = [r[1] for r in conn.execute(text("PRAGMA table_info(mensaje)"))]
+            if "tipo" not in cols:
+                conn.execute(text("ALTER TABLE mensaje ADD COLUMN tipo VARCHAR DEFAULT 'texto' NOT NULL"))
+            if "imagen_path" not in cols:
+                conn.execute(text("ALTER TABLE mensaje ADD COLUMN imagen_path VARCHAR"))
 
 # ---------- Autenticacion ----------
 SECRET_FILE = ".auth_secret"
@@ -346,6 +383,9 @@ def eliminar_conversacion(conversacion_id: int, session: SessionDep, usuario: Us
         if m.tipo == "imagen" and m.imagen_path:
             Path(m.imagen_path).unlink(missing_ok=True)
         session.delete(m)
+    # En PostgreSQL la FK se valida al borrar: forzamos el DELETE de los
+    # mensajes antes de eliminar la conversacion.
+    session.flush()
     session.delete(conversacion)
     session.commit()
     return {"ok": True, "mensajes_eliminados": len(mensajes)}
